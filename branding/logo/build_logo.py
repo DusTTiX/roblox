@@ -29,6 +29,10 @@ SEP = 3                  # px, dark line between a letter face and its side
 EXTRUDE = (5, 20)        # px, depth of the letter slab (down-right)
 GAP = 20                 # px of dark outline between letters
 TILT = -5                # degrees, ice cube tilt
+ROUND = 8                # px, corner rounding of the letters
+ROUND_OUTLINE = 20       # px, how softly the outline bridges between letters
+ROUND_CUBE = 10          # px, rounding of the cube faces
+ROUND_SMALL = 4          # px, rounding of inner details (cube faces, sides)
 
 INK = "#14102a"
 ICE_FACE = ["#e4f8ff", "#7fd0ff", "#2b7fe8"]
@@ -86,6 +90,12 @@ def shrink(p, r):
     return diff(p, stroked(p, 2 * r))
 
 
+def rounded(p, r):
+    """Round every corner by r: closing rounds the inner corners, opening the outer ones."""
+    p = shrink(grow(p, r), r)
+    return grow(shrink(p, r), r)
+
+
 def sweep(p, vec, step=1.0):
     n = max(1, int(math.hypot(*vec) / step))
     return union(*[move(p, vec[0] * k / n, vec[1] * k / n) for k in range(n + 1)])
@@ -116,21 +126,57 @@ def poly(pts, radii=None):
     return p
 
 
+def disc(c, r, n=16):
+    return poly([(c[0] + r * math.cos(2 * math.pi * k / n), c[1] + r * math.sin(2 * math.pi * k / n))
+                 for k in range(n)])
+
+
 def tapered(pts, w0, w1):
-    """A crack: polyline whose width shrinks from w0 to w1 (pointed tip)."""
+    """A crack: polyline whose width shrinks from w0 to w1 (pointed tip).
+    Built from one trapezoid per segment plus a disc at every joint, so it
+    stays a single solid shape however sharp the zigzag turns."""
     n = len(pts)
     lens = [0.0]
     for i in range(1, n):
         lens.append(lens[-1] + math.dist(pts[i - 1], pts[i]))
-    left, right = [], []
-    for i, P in enumerate(pts):
-        a = pts[max(i - 1, 0)]; b = pts[min(i + 1, n - 1)]
-        tx, ty = b[0] - a[0], b[1] - a[1]
-        l = math.hypot(tx, ty); nx, ny = -ty / l, tx / l
-        w = (w0 + (w1 - w0) * lens[i] / lens[-1]) / 2
-        left.append((P[0] + nx * w, P[1] + ny * w))
-        right.append((P[0] - nx * w, P[1] - ny * w))
-    return poly(left + right[::-1])
+    width = [w0 + (w1 - w0) * L / lens[-1] for L in lens]
+    parts = []
+    for i in range(n - 1):
+        (ax, ay), (bx, by) = pts[i], pts[i + 1]
+        l = math.dist(pts[i], pts[i + 1]); nx, ny = -(by - ay) / l, (bx - ax) / l
+        wa, wb = width[i] / 2, width[i + 1] / 2
+        parts.append(poly([(ax + nx * wa, ay + ny * wa), (bx + nx * wb, by + ny * wb),
+                           (bx - nx * wb, by - ny * wb), (ax - nx * wa, ay - ny * wa)]))
+        if width[i] > 1:
+            parts.append(disc(pts[i], wa))
+    return union(*parts)
+
+
+def outer_only(p):
+    """Keep the outer contours of a path (fill its holes)."""
+    conts = list(p.contours)
+    if not conts:
+        return p
+    cw = max(conts, key=lambda c: abs(c.area)).clockwise
+    out = new()
+    for c in conts:
+        if c.clockwise == cw:
+            out.addPath(c)
+    return union(out)
+
+
+def fill_stray_holes(p, solid):
+    """Fill holes of p unless they sit inside `solid` (real letter counters)."""
+    conts = list(p.contours)
+    cw = max(conts, key=lambda c: abs(c.area)).clockwise
+    out = new()
+    for c in conts:
+        if c.clockwise != cw:
+            x0, y0, x1, y1 = c.bounds
+            if not solid.contains(((x0 + x1) / 2, (y0 + y1) / 2)):
+                continue
+        out.addPath(c)
+    return union(out)
 
 
 def glyph(ch, x, base, scale=S, rot=0.0, pivot=None):
@@ -181,7 +227,7 @@ for i, item in enumerate(SEQ):
         continue
     g = glyph(item, 0, BASE)
     gx0, _, gx1, _ = g.bounds
-    g = move(g, x + GAP - gx0, 0)       # space letters by their real outlines
+    g = rounded(move(g, x + GAP - gx0, 0), ROUND)   # space letters by their real outlines
     faces["ice" if i in ICE_LETTERS else "break"].append(g)
     x += GAP + (gx1 - gx0)
 
@@ -190,7 +236,7 @@ fx0, fy1 = cube_x, BASE + CAP * 0.05
 fx1, fy0 = fx0 + F, fy1 - F
 dx, dy = DEPTH
 center = ((fx0 + fx1 + dx) / 2, (fy0 + fy1 + dy) / 2)
-R = F * 0.12                         # outer corner radius
+R = F * 0.13                         # outer corner radius
 
 
 def T(pts):
@@ -199,29 +245,38 @@ def T(pts):
 
 TL, TR, BR, BL = (fx0, fy0), (fx1, fy0), (fx1, fy1), (fx0, fy1)
 bTL, bTR, bBR = (fx0 + dx, fy0 + dy), (fx1 + dx, fy0 + dy), (fx1 + dx, fy1 + dy)
-cube_front = poly(T([TL, TR, BR, BL]), [R, 0, R, R])
-cube_top = poly(T([TL, bTL, bTR, TR]), [R, R, R, 0])
-cube_side = poly(T([TR, bTR, bBR, BR]), [0, R, R, R])
-cube_all = union(cube_front, cube_top, cube_side)
+# round the cube's outer silhouette once, then cut it into the three faces
+cube_all = poly(T([BL, TL, bTL, bTR, bBR, BR]), [R] * 6)
+cube_front = inter(poly(T([TL, TR, BR, BL])), cube_all)
+cube_top = inter(poly(T([TL, bTL, bTR, TR])), cube_all)
+cube_side = inter(poly(T([TR, bTR, bBR, BR])), cube_all)
 
 # letter frozen inside the cube
 cs = S * 0.86
 cfx = (fx0 + fx1) / 2 - adv("C", cs) / 2
 cbase = (fy0 + fy1) / 2 + CAP * 0.86 / 2
-c_face = glyph("C", cfx, cbase, cs, TILT, center)
-c_side = diff(sweep(c_face, (3, 10)), c_face)
+c_face = rounded(glyph("C", cfx, cbase, cs, TILT, center), ROUND * 0.8)
+c_side = rounded(diff(sweep(c_face, (3, 10)), c_face), ROUND_SMALL / 2)
 
 
 def front_pt(u, v):
     return rot_pt((fx0 + u * F, fy0 + v * F), center, TILT)
 
 
-front_in = shrink(cube_front, 3.5)
+front_in = rounded(shrink(cube_front, 3.5), ROUND_CUBE)
+def polyline(pts):
+    p = new(); pen = p.getPen()
+    pen.moveTo(pts[0])
+    for P in pts[1:]:
+        pen.lineTo(P)
+    pen.endPath()
+    return p
+
+
+SHINE_W = F * 0.055
 shine = union(
-    poly([front_pt(0.11, 0.30), front_pt(0.11, 0.13), front_pt(0.28, 0.11), front_pt(0.19, 0.17),
-          front_pt(0.17, 0.30)], [6, 18, 6, 4, 6]),
-    poly([front_pt(0.11, 0.38), front_pt(0.17, 0.38), front_pt(0.17, 0.48), front_pt(0.11, 0.48)],
-         [3, 3, 3, 3]),
+    stroked(polyline([front_pt(0.13, 0.33), front_pt(0.13, 0.13), front_pt(0.30, 0.13)]), SHINE_W),
+    stroked(polyline([front_pt(0.13, 0.42), front_pt(0.13, 0.43)]), SHINE_W),
 )
 cracks = [
     tapered([front_pt(0.70, -0.04), front_pt(0.76, 0.12), front_pt(0.64, 0.24), front_pt(0.72, 0.36)], 15, 8),
@@ -234,12 +289,14 @@ cracks = [inter(c, cube_front) for c in cracks]
 words = {}
 for key in ("ice", "break"):
     face = union(*faces[key])
-    side = diff(sweep(face, EXTRUDE), grow(face, SEP))
+    side = rounded(diff(sweep(face, EXTRUDE), grow(face, SEP)), ROUND_SMALL / 2)
     words[key] = (face, side)
 
 silhouette = union(words["ice"][0], words["break"][0],
                    sweep(union(*faces["ice"], *faces["break"]), EXTRUDE), cube_all)
-outline = grow(silhouette, OUTLINE)
+all_faces = union(words["ice"][0], words["break"][0], cube_all)
+counters = union(*[outer_only(f) for f in faces["ice"] + faces["break"]])
+outline = fill_stray_holes(shrink(grow(grow(silhouette, OUTLINE), ROUND_OUTLINE), ROUND_OUTLINE), counters)
 
 xmin, ymin, xmax, ymax = outline.bounds
 PAD = 24
@@ -276,8 +333,8 @@ svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{VX:.0f} {VY:.0f} {VW
 <g id="word-ice">{path(words["ice"][1], ICE_SIDE)}{path(words["ice"][0], "url(#gIce)")}</g>
 <g id="word-break">{path(words["break"][1], SAND_SIDE)}{path(words["break"][0], "url(#gSand)")}</g>
 <g id="ice-cube">
-{path(shrink(cube_side, 3.5), "url(#gCubeSide)")}
-{path(shrink(cube_top, 3.5), "url(#gCubeTop)")}
+{path(rounded(shrink(cube_side, 3.5), ROUND_CUBE), "url(#gCubeSide)")}
+{path(rounded(shrink(cube_top, 3.5), ROUND_CUBE), "url(#gCubeTop)")}
 {path(front_in, "url(#gCubeFront)")}
 <g id="cube-letter" opacity="0.85">{path(c_side, CUBE_LETTER_SIDE)}{path(c_face, CUBE_LETTER)}</g>
 {path(inter(shine, front_in), "#ffffff")}
