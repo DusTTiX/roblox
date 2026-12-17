@@ -27,11 +27,16 @@ S = 0.17                 # font units -> px
 OUTLINE = 14             # px, outer cartoon outline
 SEP = 3                  # px, dark line between a letter face and its side
 EXTRUDE = (5, 20)        # px, depth of the letter slab (down-right)
+INNER_EXTRUDE = (2, 9)   # px, slab depth shown inside the letter holes
 GAP = 20                 # px of dark outline between letters
 TILT = -5                # degrees, ice cube tilt
 ROUND = 8                # px, corner rounding of the letters
 ROUND_OUTLINE = 20       # px, how softly the outline bridges between letters
 ROUND_CUBE = 10          # px, rounding of the cube faces
+COUNTER_GROW = {"A": 11, "B": 8, "R": 7}  # px, how much to open up the letter holes
+MIN_WALL = 20            # px, thinnest letter wall left after opening the holes
+INNER_LINE = 5           # px, dark line around the see-through holes
+CRACK_SOFT = 3           # px, rounding of the crack's inner corners
 ROUND_SMALL = 4          # px, rounding of inner details (cube faces, sides)
 
 INK = "#14102a"
@@ -94,6 +99,18 @@ def rounded(p, r):
     """Round every corner by r: closing rounds the inner corners, opening the outer ones."""
     p = shrink(grow(p, r), r)
     return grow(shrink(p, r), r)
+
+
+def open_counters(g, r):
+    """Make a letter's holes bigger by r, never thinning its walls below MIN_WALL."""
+    if r <= 0:
+        return g
+    outer = outer_only(g)
+    holes = diff(outer, g)
+    if not list(holes.contours):
+        return g
+    bigger = inter(grow(holes, r), shrink(outer, MIN_WALL))
+    return diff(outer, union(holes, bigger))
 
 
 def sweep(p, vec, step=1.0):
@@ -227,7 +244,8 @@ for i, item in enumerate(SEQ):
         continue
     g = glyph(item, 0, BASE)
     gx0, _, gx1, _ = g.bounds
-    g = rounded(move(g, x + GAP - gx0, 0), ROUND)   # space letters by their real outlines
+    g = move(g, x + GAP - gx0, 0)                   # space letters by their real outlines
+    g = rounded(open_counters(g, COUNTER_GROW.get(item, 0)), ROUND)
     faces["ice" if i in ICE_LETTERS else "break"].append(g)
     x += GAP + (gx1 - gx0)
 
@@ -279,24 +297,30 @@ shine = union(
     stroked(polyline([front_pt(0.13, 0.42), front_pt(0.13, 0.43)]), SHINE_W),
 )
 cracks = [
-    tapered([front_pt(0.70, -0.04), front_pt(0.76, 0.12), front_pt(0.64, 0.24), front_pt(0.72, 0.36)], 15, 8),
-    tapered([front_pt(0.72, 0.36), front_pt(0.60, 0.50), front_pt(0.68, 0.62)], 8, 0.5),
-    tapered([front_pt(0.64, 0.24), front_pt(0.84, 0.30), front_pt(0.94, 0.27)], 7, 0.5),
+    tapered([front_pt(0.69, -0.04), front_pt(0.73, 0.13), front_pt(0.65, 0.26), front_pt(0.70, 0.38)], 19, 12),
+    tapered([front_pt(0.70, 0.38), front_pt(0.63, 0.51), front_pt(0.67, 0.61)], 12, 6),
+    tapered([front_pt(0.65, 0.26), front_pt(0.79, 0.31), front_pt(0.88, 0.29)], 11, 6),
 ]
-cracks = [inter(c, cube_front) for c in cracks]
+# soften the inner corners of the zigzag; the joints and tips are already round
+cracks = [inter(shrink(grow(c, CRACK_SOFT), CRACK_SOFT), cube_front) for c in cracks]
 
 # ---- letter slabs
 words = {}
 for key in ("ice", "break"):
     face = union(*faces[key])
-    side = rounded(diff(sweep(face, EXTRUDE), grow(face, SEP)), ROUND_SMALL / 2)
-    words[key] = (face, side)
+    holes = diff(outer_only(face), face)
+    # inside the letter holes the slab is shallower, so the holes stay open
+    ext = union(diff(sweep(face, EXTRUDE), holes), inter(sweep(face, INNER_EXTRUDE), holes))
+    side = rounded(diff(ext, grow(face, SEP)), ROUND_SMALL / 2)
+    words[key] = (face, side, ext)
 
-silhouette = union(words["ice"][0], words["break"][0],
-                   sweep(union(*faces["ice"], *faces["break"]), EXTRUDE), cube_all)
-all_faces = union(words["ice"][0], words["break"][0], cube_all)
-counters = union(*[outer_only(f) for f in faces["ice"] + faces["break"]])
-outline = fill_stray_holes(shrink(grow(grow(silhouette, OUTLINE), ROUND_OUTLINE), ROUND_OUTLINE), counters)
+silhouette = union(*[w[0] for w in words.values()], *[w[2] for w in words.values()], cube_all)
+# outer outline: thick, smooth between letters, no stray gaps
+sil_solid = outer_only(silhouette)
+outer = outer_only(shrink(grow(grow(sil_solid, OUTLINE), ROUND_OUTLINE), ROUND_OUTLINE))
+# letter holes stay see-through, edged only by a thin line
+see_through = rounded(shrink(diff(sil_solid, silhouette), INNER_LINE), ROUND_SMALL)
+outline = diff(outer, see_through)
 
 xmin, ymin, xmax, ymax = outline.bounds
 PAD = 24
