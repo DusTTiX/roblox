@@ -10,6 +10,8 @@
 
 ## Loading screen
 
+**Finální verze** je v `loading/final/`: obrázky pro Roblox (`final/roblox/`), SVG zdroje, `layout.json`, náhled `preview.html` a kopie skriptu `LoadingScreen.client.luau`. Patří k ní i pozadí (přechod z ledově modré přes tmavě fialovou do pouštně hnědé) a ukazatel průběhu (kulatý, tlustý tmavý obrys, lesk, barevný přechod z ledu do pouště). Obojí je ve skriptu a má zůstat tak, jak je. Tyhle soubory se už needitují.
+
 - `loading/roblox/`: obrázky k nahrání do Robloxu: `icebreak-loading-0..3.png` (stavy loga při 0 %, 30 %, 60 % a 90 %) a `icebreak-shard-1..6.png` (střepy).
 - `loading/stage-*.svg`, `loading/shard-*.svg`: vektorové zdroje, `loading/layout.json`: kde v obrázku leží kostka.
 - `loading/preview.html`: náhled animace v prohlížeči.
