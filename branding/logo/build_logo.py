@@ -60,26 +60,63 @@ def new():
     return pathops.Path()
 
 
+def _op(a, b, kind):
+    """Boolean op; Skia occasionally gives up on near-tangent curves, so retry
+    with simplified inputs and then with a sub-pixel nudge."""
+    try:
+        return pathops.op(a, b, kind)
+    except pathops.PathOpsError:
+        pass
+    def simple(p):
+        try:
+            return pathops.simplify(p)
+        except pathops.PathOpsError:
+            return p
+    a2, b2 = simple(a), simple(b)
+    for dx in (0.0, 0.013, -0.017, 0.029, 0.051, -0.073):
+        try:
+            return pathops.op(a2, b2.transform(1, 0, 0, 1, dx, dx * 0.7), kind)
+        except pathops.PathOpsError:
+            continue
+    raise pathops.PathOpsError("boolean op failed after retries")
+
+
 def union(*paths):
     out = new()
     for p in paths:
-        out = pathops.op(out, p, pathops.PathOp.UNION)
+        out = _op(out, p, pathops.PathOp.UNION)
     return out
 
 
 def diff(a, b):
-    return pathops.op(a, b, pathops.PathOp.DIFFERENCE)
+    return _op(a, b, pathops.PathOp.DIFFERENCE)
 
 
 def inter(a, b):
-    return pathops.op(a, b, pathops.PathOp.INTERSECTION)
+    return _op(a, b, pathops.PathOp.INTERSECTION)
 
 
 def move(p, dx, dy):
     return p.transform(1, 0, 0, 1, dx, dy)
 
 
+def clean(p, min_area=0.5):
+    """Drop degenerate slivers that boolean ops sometimes leave behind."""
+    out = new()
+    for c in p.contours:
+        if abs(c.area) > min_area:
+            out.addPath(c)
+    return out
+
+
 def stroked(p, width):
+    # simplify closed shapes first: Skia strokes un-simplified boolean results
+    # unreliably (open polylines are stroked as they are)
+    if any(verb == "closePath" for verb, _ in p.segments):
+        try:
+            p = pathops.simplify(clean(p))
+        except pathops.PathOpsError:
+            pass
     s = pathops.Path(p)
     s.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
     s.convertConicsToQuads()
@@ -91,7 +128,7 @@ def grow(p, r):
 
 
 def shrink(p, r):
-    return diff(p, stroked(p, 2 * r))
+    return clean(diff(p, stroked(p, 2 * r)))
 
 
 def rounded(p, r):
@@ -320,9 +357,7 @@ outer = outer_only(shrink(grow(grow(sil_solid, OUTLINE), ROUND_OUTLINE), ROUND_O
 # letter holes are filled with the outline colour (they were made bigger above)
 outline = outer
 
-xmin, ymin, xmax, ymax = outline.bounds
 PAD = 24
-VX, VY, VW, VH = xmin - PAD, ymin - PAD, xmax - xmin + 2 * PAD, ymax - ymin + 2 * PAD
 
 
 def lin(gid, stops, x1, y1, x2, y2):
@@ -469,12 +504,18 @@ defs.append(f'<linearGradient id="gCubeGloss" gradientUnits="userSpaceOnUse" x1=
             f'<stop offset="1" stop-color="#ffffff" stop-opacity="0.1"/></linearGradient>')
 
 
-svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{VX:.0f} {VY:.0f} {VW:.0f} {VH:.0f}" width="{VW:.0f}" height="{VH:.0f}">
+def render_svg(outline_path, behind="", front=""):
+    """Assemble the logo. `behind` sits between the outline and the letters,
+    `front` on top of everything (used by the decorated variant)."""
+    xmin, ymin, xmax, ymax = outline_path.bounds
+    vx, vy, vw, vh = xmin - PAD, ymin - PAD, xmax - xmin + 2 * PAD, ymax - ymin + 2 * PAD
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vx:.0f} {vy:.0f} {vw:.0f} {vh:.0f}" width="{vw:.0f}" height="{vh:.0f}">
 <title>IceBreak</title>
 <defs>
 {chr(10).join(defs)}
 </defs>
-<g id="outline">{path(outline, INK)}</g>
+<g id="outline">{path(outline_path, INK)}</g>
+{behind}
 <g id="word-ice">{word_svg("ice", ICE_SIDE, "gIce", "#1b55c4", "#ffffff", "#c4ecff", seed=3)}</g>
 <g id="word-break">{word_svg("break", SAND_SIDE, "gSand", "#c2410c", "#fff6c8", "#ffe28a", seed=11)}</g>
 <g id="ice-cube">
@@ -486,8 +527,12 @@ svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{VX:.0f} {VY:.0f} {VW
 {path(inter(shine, front_in), "#ffffff")}
 {"".join(f'<g id="crack-{i+1}">{path(c, INK)}</g>' for i, c in enumerate(cracks))}
 </g>
+{front}
 </svg>
 """
 
-(HERE / "icebreak-logo.svg").write_text(svg)
-print("wrote", HERE / "icebreak-logo.svg", f"{VW:.0f}x{VH:.0f}")
+
+if __name__ == "__main__":
+    svg = render_svg(outline)
+    (HERE / "icebreak-logo.svg").write_text(svg)
+    print("wrote", HERE / "icebreak-logo.svg")

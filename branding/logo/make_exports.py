@@ -3,7 +3,7 @@
 
     python3 build_logo.py && python3 make_exports.py
 
-Writes export/icebreak-logo.png (2x) and export/icebreak-logo-1x.png.
+Writes 2x and 1x PNGs of icebreak-logo.svg and icebreak-logo-deco.svg into export/.
 Rendering uses Playwright's Chromium via render.js (node).
 """
 import re
@@ -13,10 +13,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "export"
 OUT.mkdir(exist_ok=True)
-svg = HERE / "icebreak-logo.svg"
-w, h = re.search(r'width="(\d+)" height="(\d+)"', svg.read_text()).groups()
-
-for name, scale in (("icebreak-logo", 2), ("icebreak-logo-1x", 1)):
-    subprocess.run(["node", str(HERE / "render.js"), str(svg), str(OUT / f"{name}.png"),
-                    "transparent", w, h, str(scale)], check=True)
-    print("wrote", OUT / f"{name}.png")
+for src in ("icebreak-logo", "icebreak-logo-deco"):
+    svg = HERE / f"{src}.svg"
+    if not svg.exists():
+        continue
+    w, h = re.search(r'width="(\d+)" height="(\d+)"', svg.read_text()).groups()
+    for name, scale in ((src, 2), (f"{src}-1x", 1)):
+        subprocess.run(["node", str(HERE / "render.js"), str(svg), str(OUT / f"{name}.png"),
+                        "transparent", w, h, str(scale)], check=True)
+        print("wrote", OUT / f"{name}.png")
