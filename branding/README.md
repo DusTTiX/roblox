@@ -1,13 +1,13 @@
 # IceBreak – branding
 
-- `logo/icebreak-logo.svg`: hlavní logo (vektor, text převedený na křivky). Dá se přetáhnout do Figmy.
-- `logo/export/`: PNG pro Roblox (ikona 512×512, thumbnail 1920×1080, logo s průhledným pozadím).
-- Praskliny v ledové kostce mají id `crack-1` … `crack-6`, aby se daly později postupně odkrývat na loading screenu.
+- `logo/icebreak-logo.svg`: hlavní logo na jednom řádku. Je to vektor bez překryvů, takže se dá přetáhnout do Figmy jako čisté vrstvy.
+- `logo/export/`: PNG s průhledným pozadím (`icebreak-logo.png` ve 2×, `icebreak-logo-1x.png`).
+- Vrstvy v SVG: `outline`, `word-ice`, `word-break`, `ice-cube`, `cube-letter`, `crack-1` … `crack-3`. Praskliny jdou na loading screenu odkrývat postupně.
 
 Přegenerování:
 
 ```
-pip install fonttools brotli
+pip install fonttools brotli skia-pathops
 cd branding/logo && python3 build_logo.py && python3 make_exports.py
 ```
 

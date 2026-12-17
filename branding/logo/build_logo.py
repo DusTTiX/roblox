@@ -1,260 +1,290 @@
 #!/usr/bin/env python3
-"""Generate the IceBreak logo as a standalone SVG (text converted to paths).
+"""Generate the IceBreak logo as a clean, flat-layered SVG.
 
-Usage:  python3 build_logo.py            -> writes icebreak-logo.svg next to this file
-Needs:  pip install fonttools brotli
+    pip install fonttools brotli skia-pathops
+    python3 build_logo.py        -> icebreak-logo.svg next to this file
 
-The crack inside the ice block is split into separate paths with ids
-crack-1 .. crack-N so a loading screen can reveal them one by one later.
+Every shape is computed with boolean path operations (skia-pathops), so the
+SVG holds a handful of clean, non-overlapping paths instead of stacked copies:
+it imports into Figma as tidy layers.
+
+Layer ids (useful for the loading screen later):
+  outline, word-ice, word-break, ice-cube, cube-letter, crack-1 .. crack-3
 """
+import math
 from pathlib import Path
 
+import pathops
 from fontTools.pens.svgPathPen import SVGPathPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 
 HERE = Path(__file__).resolve().parent
 FONT = HERE.parent / "fonts" / "LuckiestGuy-Regular.woff2"
 
-W, H = 1400, 860          # canvas
-OUTLINE = 15              # px, dark cartoon outline
-EXTRUDE = 22              # px, depth of the 3D slab under the letters
-BEVEL = (5, 7)            # px offset of the light rim on the letters
+# ------------------------------------------------------------------ style
+S = 0.17                 # font units -> px
+OUTLINE = 14             # px, outer cartoon outline
+SEP = 3                  # px, dark line between a letter face and its side
+EXTRUDE = (5, 20)        # px, depth of the letter slab (down-right)
+GAP = 20                 # px of dark outline between letters
+TILT = -5                # degrees, ice cube tilt
 
-# palette
-INK = "#14102a"                                   # outline, near-black violet
-ICE = ["#f2fdff", "#9fe6ff", "#45b4ff", "#1f6fe0"]
-ICE_SIDE = "#16469e"
-SAND = ["#fff27a", "#ffc83a", "#ff9a1f", "#f0601c"]
+INK = "#14102a"
+ICE_FACE = ["#e4f8ff", "#7fd0ff", "#2b7fe8"]
+ICE_SIDE = "#17489f"
+SAND_FACE = ["#ffe970", "#ffb52e", "#f06e1e"]
 SAND_SIDE = "#a8380f"
+CUBE_FRONT = ["#eefbff", "#8fd8ff"]
+CUBE_TOP = ["#ffffff", "#dcf4ff"]
+CUBE_SIDE = ["#62b4f6", "#3580df"]
+CUBE_LETTER = "#2e8af0"
+CUBE_LETTER_SIDE = "#1c58bd"
 
 font = TTFont(FONT)
-gs = font.getGlyphSet()
-cmap = font.getBestCmap()
-CAP = font["OS/2"].sCapHeight
+GS = font.getGlyphSet()
+CMAP = font.getBestCmap()
+CAP = font["OS/2"].sCapHeight * S
 
 
-def glyph(ch):
-    name = cmap[ord(ch)]
-    pen = SVGPathPen(gs)
-    gs[name].draw(pen)
-    return pen.getCommands(), gs[name].width
+# ------------------------------------------------------------------ path helpers
+def new():
+    return pathops.Path()
 
 
-GLYPHS = {}
-defs = []
-for ch in set("CEBRAK"):
-    d, adv = glyph(ch)
-    GLYPHS[ch] = adv
-    defs.append(f'<path id="g{ch}" d="{d}"/>')
+def union(*paths):
+    out = new()
+    for p in paths:
+        out = pathops.op(out, p, pathops.PathOp.UNION)
+    return out
 
 
-def letter_tf(ch, x, base, s, rot):
-    adv = GLYPHS[ch] * s
-    cx, cy = x + adv / 2, base - CAP * s / 2
-    return (f"translate({cx:.1f} {cy:.1f}) rotate({rot}) "
-            f"translate({-cx:.1f} {-cy:.1f}) translate({x:.1f} {base:.1f}) scale({s:.4f} {-s:.4f})")
+def diff(a, b):
+    return pathops.op(a, b, pathops.PathOp.DIFFERENCE)
 
 
-def snow_path(adv, depth, drips, seed):
-    """Wavy snow band in glyph units: covers the top of the glyph, drips hang down."""
-    import random
-    rnd = random.Random(seed)
-    y0 = CAP - depth
-    d = f"M{-80},{CAP+200} H{adv+80} V{y0}"
-    n = drips
-    xs = [adv + 80 - (adv + 160) * (i + 1) / n for i in range(n)]
-    x_prev = adv + 80
-    for x in xs:
-        mid = (x_prev + x) / 2
-        drop = rnd.choice([0.35, 0.6, 1.0]) * depth
-        d += f" C{x_prev:.0f},{y0 - drop:.0f} {x:.0f},{y0 - drop:.0f} {x:.0f},{y0:.0f}" if drop > 0.5 * depth else \
-             f" Q{mid:.0f},{y0 - drop:.0f} {x:.0f},{y0:.0f}"
-        x_prev = x
-    return d + " Z"
+def inter(a, b):
+    return pathops.op(a, b, pathops.PathOp.INTERSECTION)
 
 
-def cracks_path(adv, seed):
-    import random
-    rnd = random.Random(seed)
-    out = []
-    for _ in range(2):
-        x = rnd.uniform(0.2, 0.8) * adv
-        y = rnd.choice([0, CAP])
-        pts = [(x, y)]
-        for _ in range(3):
-            x += rnd.uniform(-160, 160)
-            y += (1 if y < CAP / 2 or pts[0][1] == 0 else -1) * rnd.uniform(120, 220)
-            pts.append((x, y))
-        out.append("M" + " L".join(f"{a:.0f},{b:.0f}" for a, b in pts))
-    return " ".join(out)
+def move(p, dx, dy):
+    return p.transform(1, 0, 0, 1, dx, dy)
 
 
-def word(letters, s, base, center_x, gap, rots, lifts, grad, side, tag, extra=None):
-    """letters may contain None placeholders (width given) for custom shapes."""
-    total = 0
-    for item in letters:
-        total += (GLYPHS[item] * s if isinstance(item, str) else item) + gap
-    total -= gap
-    x = center_x - total / 2
-    placed = []          # (ch, tf) for glyph letters
-    slots = []           # (x, width) for placeholders
-    for i, item in enumerate(letters):
-        if isinstance(item, str):
-            placed.append((item, letter_tf(item, x, base - lifts[i], s, rots[i])))
-            x += GLYPHS[item] * s + gap
+def stroked(p, width):
+    s = pathops.Path(p)
+    s.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+    s.convertConicsToQuads()
+    return s
+
+
+def grow(p, r):
+    return union(p, stroked(p, 2 * r))
+
+
+def shrink(p, r):
+    return diff(p, stroked(p, 2 * r))
+
+
+def sweep(p, vec, step=1.0):
+    n = max(1, int(math.hypot(*vec) / step))
+    return union(*[move(p, vec[0] * k / n, vec[1] * k / n) for k in range(n + 1)])
+
+
+def poly(pts, radii=None):
+    """Closed polygon; radii[i] > 0 rounds corner i with a quadratic curve."""
+    p = new()
+    pen = p.getPen()
+    n = len(pts)
+    radii = radii or [0] * n
+    first = True
+    for i in range(n):
+        P, A, B = pts[i], pts[i - 1], pts[(i + 1) % n]
+        r = radii[i]
+        if r <= 0:
+            (pen.moveTo if first else pen.lineTo)(P)
         else:
-            slots.append((x, item))
-            x += item + gap
-    sw = OUTLINE * 2 / s   # stroke width in font units (stroke is centred)
-    out = []
-    # 1) outline + extrusion silhouette
-    steps = 8
-    out.append(f'<g fill="{INK}" stroke="{INK}" stroke-width="{sw:.0f}" stroke-linejoin="round">')
-    for k in range(steps + 1):
-        dy = EXTRUDE * k / steps
-        out.append(f'<g transform="translate({dy*0.25:.1f} {dy:.1f})">')
-        out += [f'<use href="#g{ch}" transform="{tf}"/>' for ch, tf in placed]
-        out.append("</g>")
-    out.append("</g>")
-    # 2) extrusion body colour
-    out.append(f'<g fill="{side}">')
-    for k in range(1, steps + 1):
-        dy = EXTRUDE * k / steps
-        out.append(f'<g transform="translate({dy*0.25:.1f} {dy:.1f})">')
-        out += [f'<use href="#g{ch}" transform="{tf}"/>' for ch, tf in placed]
-        out.append("</g>")
-    out.append("</g>")
-    # 3) face: light rim + gradient, clipped to the letter
-    for i, (ch, tf) in enumerate(placed):
-        cid = f"clip-{tag}-{i}"
-        defs.append(f'<clipPath id="{cid}"><use href="#g{ch}" transform="{tf}"/></clipPath>')
-        out.append(f'<g clip-path="url(#{cid})">'
-                   f'<use href="#g{ch}" transform="{tf}" fill="#ffffff"/>'
-                   f'<g transform="translate({BEVEL[0]} {BEVEL[1]})">'
-                   f'<use href="#g{ch}" transform="{tf}" fill="url(#{grad})"/></g>'
-                   + (extra(ch, tf, i) if extra else "") + '</g>')
-    return "\n".join(out), slots
+            ua = (A[0] - P[0], A[1] - P[1]); la = math.hypot(*ua)
+            ub = (B[0] - P[0], B[1] - P[1]); lb = math.hypot(*ub)
+            r = min(r, la / 2, lb / 2)
+            p1 = (P[0] + ua[0] / la * r, P[1] + ua[1] / la * r)
+            p2 = (P[0] + ub[0] / lb * r, P[1] + ub[1] / lb * r)
+            (pen.moveTo if first else pen.lineTo)(p1)
+            pen.qCurveTo(P, p2)
+        first = False
+    pen.closePath()
+    return p
 
 
-def gradient(gid, stops):
-    n = len(stops) - 1
-    s = "".join(f'<stop offset="{i/n:.2f}" stop-color="{c}"/>' for i, c in enumerate(stops))
-    # y flipped because glyphs are drawn with scale(s,-s)
-    return f'<linearGradient id="{gid}" x1="0" y1="1" x2="0" y2="0">{s}</linearGradient>'
+def tapered(pts, w0, w1):
+    """A crack: polyline whose width shrinks from w0 to w1 (pointed tip)."""
+    n = len(pts)
+    lens = [0.0]
+    for i in range(1, n):
+        lens.append(lens[-1] + math.dist(pts[i - 1], pts[i]))
+    left, right = [], []
+    for i, P in enumerate(pts):
+        a = pts[max(i - 1, 0)]; b = pts[min(i + 1, n - 1)]
+        tx, ty = b[0] - a[0], b[1] - a[1]
+        l = math.hypot(tx, ty); nx, ny = -ty / l, tx / l
+        w = (w0 + (w1 - w0) * lens[i] / lens[-1]) / 2
+        left.append((P[0] + nx * w, P[1] + ny * w))
+        right.append((P[0] - nx * w, P[1] - ny * w))
+    return poly(left + right[::-1])
 
 
-defs.append(gradient("gIce", ICE))
-defs.append(gradient("gSand", SAND))
-defs.append('<linearGradient id="gBlockFront" x1="0" y1="0" x2="1" y2="1">'
-            '<stop offset="0" stop-color="#e9fbff"/><stop offset="0.45" stop-color="#8fdcff"/>'
-            '<stop offset="1" stop-color="#3f9df5"/></linearGradient>')
-defs.append('<linearGradient id="gBlockTop" x1="0" y1="1" x2="1" y2="0">'
-            '<stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9f2ff"/></linearGradient>')
-defs.append('<linearGradient id="gBlockSide" x1="0" y1="0" x2="0" y2="1">'
-            '<stop offset="0" stop-color="#3b8ee8"/><stop offset="1" stop-color="#1a4fae"/></linearGradient>')
-
-# ---------------------------------------------------------------- layout
-S_ICE, S_BRK = 0.25, 0.165
-ICE_BASE, BRK_BASE = 470, 740
-cap_ice = CAP * S_ICE
-BLOCK_W = cap_ice * 0.50
-
-def snow(ch, tf, i):
-    d = snow_path(GLYPHS[ch], 300, 5, seed=i + 3)
-    return (f'<g transform="{tf}"><path d="{d}" fill="#b9e6ff" transform="translate(0 -40)"/>'
-            f'<path d="{d}" fill="#ffffff"/></g>')
+def glyph(ch, x, base, scale=S, rot=0.0, pivot=None):
+    p = new()
+    a, b, c, d, e, f = scale, 0, 0, -scale, x, base
+    if rot:
+        cx, cy = pivot
+        co, si = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+        # rotate the already placed glyph around pivot
+        a, b, c, d, e, f = (co * a - si * b, si * a + co * b, co * c - si * d, si * c + co * d,
+                            co * (e - cx) - si * (f - cy) + cx, si * (e - cx) + co * (f - cy) + cy)
+    GS[CMAP[ord(ch)]].draw(TransformPen(p.getPen(), (a, b, c, d, e, f)))
+    return union(p)  # normalises winding
 
 
-def dry_cracks(ch, tf, i):
-    d = cracks_path(GLYPHS[ch], seed=i * 7 + 1)
-    return (f'<g transform="{tf}" fill="none" stroke-linecap="round" stroke-linejoin="round">'
-            f'<path d="{d}" stroke="#fff3a8" stroke-width="34" transform="translate(14 -14)" opacity="0.8"/>'
-            f'<path d="{d}" stroke="{SAND_SIDE}" stroke-width="30"/></g>')
+def adv(ch, scale=S):
+    return GS[CMAP[ord(ch)]].width * scale
 
 
-ice_svg, slots = word([BLOCK_W, "C", "E"], S_ICE, ICE_BASE, W / 2 + 10, 14,
-                      rots=[0, 3, -3], lifts=[0, 4, 10], grad="gIce", side=ICE_SIDE, tag="ice", extra=snow)
-brk_svg, _ = word(list("BREAK"), S_BRK, BRK_BASE, W / 2, 6,
-                  rots=[-5, 3, -2, 4, -4], lifts=[0, 8, 2, 10, 0], grad="gSand", side=SAND_SIDE, tag="brk",
-                  extra=dry_cracks)
-
-# ---------------------------------------------------------------- ice block (replaces the "I")
-bx, bw = slots[0]
-top, bot = ICE_BASE - cap_ice - 18, ICE_BASE + EXTRUDE * 0.4
-dx, dy = bw * 0.34, -bw * 0.30            # depth direction (back, up-right)
-fx0, fx1, fy0, fy1 = bx - 6, bx + bw - dx * 0.55, top - dy, bot
-front = f"M{fx0:.1f},{fy0:.1f} H{fx1:.1f} V{fy1:.1f} H{fx0:.1f} Z"
-topf = f"M{fx0:.1f},{fy0:.1f} L{fx0+dx:.1f},{fy0+dy:.1f} H{fx1+dx:.1f} L{fx1:.1f},{fy0:.1f} Z"
-side = f"M{fx1:.1f},{fy0:.1f} L{fx1+dx:.1f},{fy0+dy:.1f} V{fy1+dy:.1f} L{fx1:.1f},{fy1:.1f} Z"
-fw, fh = fx1 - fx0, fy1 - fy0
+def svg_d(p):
+    pen = SVGPathPen(None, ntos=lambda v: f"{v:.1f}".rstrip("0").rstrip("."))
+    p.draw(pen)
+    return pen.getCommands()
 
 
-def P(u, v):  # point on the front face, u,v in 0..1
-    return f"{fx0 + u*fw:.1f},{fy0 + v*fh:.1f}"
+def rot_pt(P, c, deg):
+    co, si = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return (c[0] + (P[0] - c[0]) * co - (P[1] - c[1]) * si,
+            c[1] + (P[0] - c[0]) * si + (P[1] - c[1]) * co)
 
 
-# crack: main bolt top->bottom, then branches (ids for the loading animation)
+# ------------------------------------------------------------------ layout
+BASE = 0.0
+CUBE = "cube"
+SEQ = ["I", CUBE, "E", "B", "R", "E", "A", "K"]
+ICE_LETTERS = {0, 1, 2}
+
+F = CAP * 1.08                      # cube front face size
+DEPTH = (F * 0.30, -F * 0.24)       # cube depth vector (back = up-right)
+
+x = 0.0                             # right edge of the previous shape
+faces = {"ice": [], "break": []}
+cube_x = None
+for i, item in enumerate(SEQ):
+    if item == CUBE:
+        cube_x = x + GAP + 6            # tilted cube needs a little extra room
+        x = cube_x + F + DEPTH[0] + 4
+        continue
+    g = glyph(item, 0, BASE)
+    gx0, _, gx1, _ = g.bounds
+    g = move(g, x + GAP - gx0, 0)       # space letters by their real outlines
+    faces["ice" if i in ICE_LETTERS else "break"].append(g)
+    x += GAP + (gx1 - gx0)
+
+# ---- ice cube geometry (built upright, then tilted)
+fx0, fy1 = cube_x, BASE + CAP * 0.05
+fx1, fy0 = fx0 + F, fy1 - F
+dx, dy = DEPTH
+center = ((fx0 + fx1 + dx) / 2, (fy0 + fy1 + dy) / 2)
+R = F * 0.12                         # outer corner radius
+
+
+def T(pts):
+    return [rot_pt(P, center, TILT) for P in pts]
+
+
+TL, TR, BR, BL = (fx0, fy0), (fx1, fy0), (fx1, fy1), (fx0, fy1)
+bTL, bTR, bBR = (fx0 + dx, fy0 + dy), (fx1 + dx, fy0 + dy), (fx1 + dx, fy1 + dy)
+cube_front = poly(T([TL, TR, BR, BL]), [R, 0, R, R])
+cube_top = poly(T([TL, bTL, bTR, TR]), [R, R, R, 0])
+cube_side = poly(T([TR, bTR, bBR, BR]), [0, R, R, R])
+cube_all = union(cube_front, cube_top, cube_side)
+
+# letter frozen inside the cube
+cs = S * 0.86
+cfx = (fx0 + fx1) / 2 - adv("C", cs) / 2
+cbase = (fy0 + fy1) / 2 + CAP * 0.86 / 2
+c_face = glyph("C", cfx, cbase, cs, TILT, center)
+c_side = diff(sweep(c_face, (3, 10)), c_face)
+
+
+def front_pt(u, v):
+    return rot_pt((fx0 + u * F, fy0 + v * F), center, TILT)
+
+
+front_in = shrink(cube_front, 3.5)
+shine = union(
+    poly([front_pt(0.11, 0.30), front_pt(0.11, 0.13), front_pt(0.28, 0.11), front_pt(0.19, 0.17),
+          front_pt(0.17, 0.30)], [6, 18, 6, 4, 6]),
+    poly([front_pt(0.11, 0.38), front_pt(0.17, 0.38), front_pt(0.17, 0.48), front_pt(0.11, 0.48)],
+         [3, 3, 3, 3]),
+)
 cracks = [
-    f"M{P(0.38,0)} L{P(0.52,0.16)} L{P(0.36,0.30)} L{P(0.58,0.47)}",
-    f"M{P(0.58,0.47)} L{P(0.42,0.63)} L{P(0.62,0.80)} L{P(0.50,1)}",
-    f"M{P(0.36,0.30)} L{P(0.14,0.36)} L{P(0.0,0.33)}",
-    f"M{P(0.58,0.47)} L{P(0.80,0.52)} L{P(1.0,0.46)}",
-    f"M{P(0.42,0.63)} L{P(0.22,0.74)}",
-    f"M{P(0.52,0.16)} L{P(0.74,0.10)}",
+    tapered([front_pt(0.70, -0.04), front_pt(0.76, 0.12), front_pt(0.64, 0.24), front_pt(0.72, 0.36)], 15, 8),
+    tapered([front_pt(0.72, 0.36), front_pt(0.60, 0.50), front_pt(0.68, 0.62)], 8, 0.5),
+    tapered([front_pt(0.64, 0.24), front_pt(0.84, 0.30), front_pt(0.94, 0.27)], 7, 0.5),
 ]
-crack_svg = "\n".join(
-    f'<g id="crack-{i+1}"><path d="{d}" stroke="#ffffff" stroke-width="15" transform="translate(3 3)"/>'
-    f'<path d="{d}" stroke="{INK}" stroke-width="10"/></g>'
-    for i, d in enumerate(cracks))
+cracks = [inter(c, cube_front) for c in cracks]
 
-block = f"""
-<g id="ice-block" transform="rotate(-6 {fx0+fw/2:.1f} {fy0+fh/2:.1f})">
-  <g stroke="{INK}" stroke-width="{OUTLINE*2}" stroke-linejoin="round" fill="{INK}">
-    <path d="{front}"/><path d="{topf}"/><path d="{side}"/>
-  </g>
-  <path d="{side}" fill="url(#gBlockSide)"/>
-  <path d="{topf}" fill="url(#gBlockTop)"/>
-  <path d="{front}" fill="url(#gBlockFront)"/>
-  <!-- shine -->
-  <path d="M{P(0.10,0.07)} L{P(0.26,0.07)} L{P(0.10,0.30)} Z" fill="#ffffff" opacity="0.9"/>
-  <path d="M{P(0.10,0.38)} L{P(0.16,0.38)} L{P(0.10,0.48)} Z" fill="#ffffff" opacity="0.8"/>
-  <path d="M{P(0.88,0.70)} L{P(0.88,0.93)} L{P(0.70,0.93)}" fill="none" stroke="#1f6fe0" stroke-width="7" stroke-linecap="round" opacity="0.6"/>
-  <g id="cracks" fill="none" stroke-linecap="round" stroke-linejoin="round">
-{crack_svg}
-  </g>
-  <g stroke="{INK}" stroke-width="{OUTLINE*0.6}" stroke-linejoin="round" fill="none">
-    <path d="M{fx0:.1f},{fy0:.1f} H{fx1:.1f} V{fy1:.1f}"/>
-  </g>
-</g>"""
+# ---- letter slabs
+words = {}
+for key in ("ice", "break"):
+    face = union(*faces[key])
+    side = diff(sweep(face, EXTRUDE), grow(face, SEP))
+    words[key] = (face, side)
 
-def sparkle(x, y, r, rot=0):
-    k = r * 0.28
-    d = (f"M{x},{y-r} Q{x+k},{y-k} {x+r},{y} Q{x+k},{y+k} {x},{y+r} "
-         f"Q{x-k},{y+k} {x-r},{y} Q{x-k},{y-k} {x},{y-r} Z")
-    return (f'<path d="{d}" transform="rotate({rot} {x} {y})" fill="#ffffff" stroke="{INK}" '
-            f'stroke-width="7" stroke-linejoin="round" paint-order="stroke"/>')
+silhouette = union(words["ice"][0], words["break"][0],
+                   sweep(union(*faces["ice"], *faces["break"]), EXTRUDE), cube_all)
+outline = grow(silhouette, OUTLINE)
+
+xmin, ymin, xmax, ymax = outline.bounds
+PAD = 24
+VX, VY, VW, VH = xmin - PAD, ymin - PAD, xmax - xmin + 2 * PAD, ymax - ymin + 2 * PAD
 
 
-sparkles = "\n".join([sparkle(fx0 - 40, fy0 + 40, 30), sparkle(fx0 - 10, fy0 - 40, 18, 10),
-                       sparkle(fx1 + dx + 25, fy0 + dy - 20, 22, -8)])
+def lin(gid, stops, x1, y1, x2, y2):
+    n = len(stops) - 1
+    st = "".join(f'<stop offset="{i/n:.2f}" stop-color="{c}"/>' for i, c in enumerate(stops))
+    return (f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" '
+            f'x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}">{st}</linearGradient>')
 
-svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">
+
+top_y = BASE - CAP
+defs = [
+    lin("gIce", ICE_FACE, 0, top_y, 0, BASE),
+    lin("gSand", SAND_FACE, 0, top_y, 0, BASE),
+    lin("gCubeFront", CUBE_FRONT, *front_pt(0, 0), *front_pt(1, 1)),
+    lin("gCubeTop", CUBE_TOP, *rot_pt(TL, center, TILT), *rot_pt(bTR, center, TILT)),
+    lin("gCubeSide", CUBE_SIDE, *rot_pt(bTR, center, TILT), *rot_pt(BR, center, TILT)),
+]
+
+
+def path(p, fill, extra=""):
+    return f'<path d="{svg_d(p)}" fill="{fill}"{extra}/>'
+
+
+svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{VX:.0f} {VY:.0f} {VW:.0f} {VH:.0f}" width="{VW:.0f}" height="{VH:.0f}">
 <title>IceBreak</title>
 <defs>
 {chr(10).join(defs)}
 </defs>
-<g id="word-break">
-{brk_svg}
-</g>
-<g id="word-ice">
-{ice_svg}
-</g>
-{block}
-<g id="sparkles">
-{sparkles}
+<g id="outline">{path(outline, INK)}</g>
+<g id="word-ice">{path(words["ice"][1], ICE_SIDE)}{path(words["ice"][0], "url(#gIce)")}</g>
+<g id="word-break">{path(words["break"][1], SAND_SIDE)}{path(words["break"][0], "url(#gSand)")}</g>
+<g id="ice-cube">
+{path(shrink(cube_side, 3.5), "url(#gCubeSide)")}
+{path(shrink(cube_top, 3.5), "url(#gCubeTop)")}
+{path(front_in, "url(#gCubeFront)")}
+<g id="cube-letter" opacity="0.85">{path(c_side, CUBE_LETTER_SIDE)}{path(c_face, CUBE_LETTER)}</g>
+{path(inter(shine, front_in), "#ffffff")}
+{"".join(f'<g id="crack-{i+1}">{path(c, INK)}</g>' for i, c in enumerate(cracks))}
 </g>
 </svg>
 """
 
 (HERE / "icebreak-logo.svg").write_text(svg)
-print("wrote", HERE / "icebreak-logo.svg")
+print("wrote", HERE / "icebreak-logo.svg", f"{VW:.0f}x{VH:.0f}")
