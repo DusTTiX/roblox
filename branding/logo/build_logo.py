@@ -35,7 +35,6 @@ ROUND_OUTLINE = 20       # px, how softly the outline bridges between letters
 ROUND_CUBE = 10          # px, rounding of the cube faces
 COUNTER_GROW = {"A": 11, "B": 8, "R": 7}  # px, how much to open up the letter holes
 MIN_WALL = 20            # px, thinnest letter wall left after opening the holes
-INNER_LINE = 5           # px, dark line around the see-through holes
 CRACK_SOFT = 3           # px, rounding of the crack's inner corners
 ROUND_SMALL = 4          # px, rounding of inner details (cube faces, sides)
 
@@ -318,9 +317,8 @@ silhouette = union(*[w[0] for w in words.values()], *[w[2] for w in words.values
 # outer outline: thick, smooth between letters, no stray gaps
 sil_solid = outer_only(silhouette)
 outer = outer_only(shrink(grow(grow(sil_solid, OUTLINE), ROUND_OUTLINE), ROUND_OUTLINE))
-# letter holes stay see-through, edged only by a thin line
-see_through = rounded(shrink(diff(sil_solid, silhouette), INNER_LINE), ROUND_SMALL)
-outline = diff(outer, see_through)
+# letter holes are filled with the outline colour (they were made bigger above)
+outline = outer
 
 xmin, ymin, xmax, ymax = outline.bounds
 PAD = 24
