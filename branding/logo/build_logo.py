@@ -347,60 +347,122 @@ def path(p, fill, extra=""):
 
 
 # ------------------------------------------------------------------ gloss
+# One light source, top-left. Every highlight is cut from the letter's own
+# outline, so each letter catches the light differently.
+import random
+
 RIM = (4, 6)             # px, light bevel along the top-left edges
-SHADE = (4, 6)           # px, dark bevel along the bottom-right edges
-GLOSS_INSET = 7          # px, gap between the gloss band and the letter edge
-SPEC_INSET = 11          # px, gap between the white highlights and the edge
-SPEC_W = 11              # px, width of the white highlights
+SHADE = (5, 7)           # px, dark bevel along the bottom-right edges
+GLOSS_INSET = 6          # px, gap between the gloss band and the letter edge
+STREAK_INSET = 13        # px, the white streak runs this far inside the edge
+STREAK_W = 13            # px, width of the white streak
+BOUNCE_W = 5             # px, reflected light along the bottom-right edge
 
 
 def rect(x0, y0, x1, y1):
     return poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
 
 
-def gloss_band(f, inset, cut=0.46):
-    """Upper part of f, inset from the edge, ending in a soft downward curve."""
-    x0, y0, x1, y1 = f.bounds
-    h = y1 - y0
-    c = y0 + h * cut
+def ellipse(cx, cy, rx, ry, n=72):
+    return poly([(cx + rx * math.cos(2 * math.pi * k / n), cy + ry * math.sin(2 * math.pi * k / n))
+                 for k in range(n)])
+
+
+def ring(f, inset, width):
+    """A band running parallel to the letter's outer edge, `inset` px inside it
+    (hole edges face away from the light, so they get no band)."""
+    o = outer_only(f)
+    return inter(diff(shrink(o, inset), shrink(o, inset + width)), shrink(f, inset))
+
+
+def pieces(p):
+    """Split a path into its separate solid pieces."""
+    out = []
+    for c in p.contours:
+        q = union(c)
+        if abs(q.area) > 1:
+            out.append(q)
+    return out
+
+
+def round_ends(p, w):
+    r = w / 2 - 0.75
+    return grow(shrink(p, r), r)
+
+
+def gloss_band(f, inset, horizon):
+    return inter(shrink(f, inset), horizon)
+
+
+def horizon_region(x0, x1, top, depth, bow):
+    """Everything above one gentle arc spanning x0..x1: the reflection line of
+    the glossy surface. A single arc across the whole word cuts every letter
+    at a different height."""
     p = new(); pen = p.getPen()
-    pen.moveTo((x0 - 20, y0 - 20)); pen.lineTo((x1 + 20, y0 - 20)); pen.lineTo((x1 + 20, c - h * 0.05))
-    pen.qCurveTo(((x0 + x1) / 2, c + h * 0.07), (x0 - 20, c - h * 0.05)); pen.closePath()
-    return inter(shrink(f, inset), p)
+    pen.moveTo((x0 - 60, top - 400)); pen.lineTo((x1 + 60, top - 400))
+    n = 48
+    for i in range(n + 1):
+        x = x1 + 60 - (x1 - x0 + 120) * i / n
+        t = (x - (x0 + x1) / 2) / ((x1 - x0) / 2)
+        pen.lineTo((x, top + depth - bow * t * t))
+    pen.closePath()
+    return p
 
 
-def gloss_layers(letter_faces):
-    rim, shade, band, spec = [], [], [], []
+def gloss_layers(letter_faces, horizon, seed):
+    rnd = random.Random(seed)
+    rim, shade, band, streaks, bounce = [], [], [], [], []
     for f in letter_faces:
         x0, y0, x1, y1 = f.bounds
-        h = y1 - y0
+        w, h = x1 - x0, y1 - y0
         rim.append(diff(f, move(f, *RIM)))
         shade.append(diff(f, move(f, -SHADE[0], -SHADE[1])))
-        band.append(gloss_band(f, GLOSS_INSET))
-        # short white streak + dot hugging the letter's left edge near the top
-        core = shrink(f, SPEC_INSET)
-        ys = y0 + h * 0.22
-        strip = inter(core, rect(x0, ys, x1, ys + 2))
-        if list(strip.contours):
-            sx = strip.bounds[0] + SPEC_W * 0.6
-            streak = stroked(polyline([(sx, y0 + h * 0.17), (sx, y0 + h * 0.31)]), SPEC_W)
-            dot = stroked(polyline([(sx, y0 + h * 0.40), (sx, y0 + h * 0.405)]), SPEC_W)
-            spec.append(inter(union(streak, dot), core))
-    return union(*rim), union(*shade), union(*band), union(*spec)
+        band.append(gloss_band(f, GLOSS_INSET, horizon))
+
+        # main streak: hugs the top-left of the letter; its reach varies
+        a, b = rnd.uniform(0.35, 0.65), rnd.uniform(0.22, 0.42)
+        cx, cy = x0 + 0.04 * w, y0 + 0.04 * h
+        lane = ring(f, STREAK_INSET, STREAK_W)
+        main = inter(lane, ellipse(cx, cy, w * a, h * b))
+        parts = sorted(pieces(main), key=lambda q: -abs(q.area))
+        if parts:
+            streaks.append(round_ends(parts[0], STREAK_W))
+        # a short dash after a gap, continuing along the top or down the side
+        if rnd.random() < 0.75:
+            g0, g1 = 1.25, rnd.uniform(1.4, 1.6)
+            band_e = diff(ellipse(cx, cy, w * a * g1, h * b * g1), ellipse(cx, cy, w * a * g0, h * b * g0))
+            cand = pieces(inter(lane, band_e))
+            if cand:
+                along_top = rnd.random() < 0.5
+                cand.sort(key=lambda q: (q.bounds[0] if along_top else q.bounds[1]), reverse=True)
+                streaks.append(round_ends(cand[0], STREAK_W))
+        # reflected light on the bottom-right edge
+        ex, ey = rnd.uniform(0.3, 0.5), rnd.uniform(0.18, 0.3)
+        bl = inter(ring(f, 4, BOUNCE_W), ellipse(x1, y1, w * ex, h * ey))
+        bparts = sorted(pieces(bl), key=lambda q: -abs(q.area))
+        if bparts:
+            bounce.append(round_ends(bparts[0], BOUNCE_W))
+    return union(*rim), union(*shade), union(*band), union(*streaks), union(*bounce)
 
 
-def word_svg(key, side_col, grad, shade_col, rim_col):
+ALL_FACES = union(*faces["ice"], *faces["break"])
+WX0, WY0, WX1, WY1 = ALL_FACES.bounds
+HORIZON = horizon_region(WX0, WX1, WY0, CAP * 0.56, CAP * 0.16)
+
+
+def word_svg(key, side_col, grad, shade_col, rim_col, bounce_col, seed):
     face, side, _ = words[key]
-    rim, shade, band, spec = gloss_layers(faces[key])
+    rim, shade, band, streaks, bounce = gloss_layers(faces[key], HORIZON, seed)
     return (path(side, side_col) + path(face, f"url(#{grad})")
-            + path(shade, shade_col, ' opacity="0.45"') + path(rim, rim_col, ' opacity="0.9"')
-            + path(band, "url(#gGloss)") + path(spec, "#ffffff"))
+            + path(shade, shade_col, ' opacity="0.5"') + path(bounce, bounce_col, ' opacity="0.85"')
+            + path(rim, rim_col) + path(band, "url(#gGloss)") + path(streaks, "#ffffff"))
 
 
 defs.append(f'<linearGradient id="gGloss" gradientUnits="userSpaceOnUse" x1="0" y1="{top_y:.1f}" x2="0" '
-            f'y2="{top_y + CAP * 0.5:.1f}"><stop offset="0" stop-color="#ffffff" stop-opacity="0.6"/>'
-            f'<stop offset="1" stop-color="#ffffff" stop-opacity="0.12"/></linearGradient>')
-cube_gloss = gloss_band(front_in, 8, cut=0.5)
+            f'y2="{top_y + CAP * 0.5:.1f}"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/>'
+            f'<stop offset="1" stop-color="#ffffff" stop-opacity="0.18"/></linearGradient>')
+_cx0, _cy0, _cx1, _cy1 = front_in.bounds
+cube_gloss = gloss_band(front_in, 8, horizon_region(_cx0, _cx1, _cy0, (_cy1 - _cy0) * 0.5, (_cy1 - _cy0) * 0.1))
 fx_0, fy_0, fx_1, fy_1 = front_in.bounds
 defs.append(f'<linearGradient id="gCubeGloss" gradientUnits="userSpaceOnUse" x1="0" y1="{fy_0:.1f}" x2="0" '
             f'y2="{fy_0 + (fy_1 - fy_0) * 0.55:.1f}"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>'
@@ -413,8 +475,8 @@ svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{VX:.0f} {VY:.0f} {VW
 {chr(10).join(defs)}
 </defs>
 <g id="outline">{path(outline, INK)}</g>
-<g id="word-ice">{word_svg("ice", ICE_SIDE, "gIce", "#1b55c4", "#ffffff")}</g>
-<g id="word-break">{word_svg("break", SAND_SIDE, "gSand", "#c2410c", "#fff6c8")}</g>
+<g id="word-ice">{word_svg("ice", ICE_SIDE, "gIce", "#1b55c4", "#ffffff", "#c4ecff", seed=3)}</g>
+<g id="word-break">{word_svg("break", SAND_SIDE, "gSand", "#c2410c", "#fff6c8", "#ffe28a", seed=11)}</g>
 <g id="ice-cube">
 {path(rounded(shrink(cube_side, 3.5), ROUND_CUBE), "url(#gCubeSide)")}
 {path(rounded(shrink(cube_top, 3.5), ROUND_CUBE), "url(#gCubeTop)")}
