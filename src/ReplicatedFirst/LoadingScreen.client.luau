@@ -7,7 +7,9 @@
 	Asset Manager in Studio) and paste their ids into CONFIG below.
 
 	The ice cube in the logo cracks at 30 % and 60 % and shatters at 90 %,
-	leaving the letter C.
+	leaving the letter C. In the last stage the word closes up (the C is as
+	big as the other letters), so the swap is a quick cross-fade hidden by the
+	flash.
 ]]
 
 local ContentProvider = game:GetService("ContentProvider")
@@ -119,6 +121,12 @@ logo.ScaleType = Enum.ScaleType.Fit
 logo.Image = CONFIG.stageImages[1]
 logo.ZIndex = 2
 logo.Parent = holder
+
+-- second image for cross-fading between stages
+local logoNext = logo:Clone()
+logoNext.Name = "LogoNext"
+logoNext.ImageTransparency = 1
+logoNext.Parent = holder
 
 -- loading bar
 local bar = Instance.new("Frame")
@@ -267,13 +275,33 @@ local function popLogo(amount: number)
 	TweenService:Create(pop, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 end
 
+local swapId = 0
+local function swapTo(image: string, duration: number)
+	swapId += 1
+	local id = swapId
+	logoNext.Image = image
+	logoNext.ImageTransparency = 1
+	local info = TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	TweenService:Create(logoNext, info, { ImageTransparency = 0 }):Play()
+	local out = TweenService:Create(logo, info, { ImageTransparency = 1 })
+	out.Completed:Once(function()
+		if id ~= swapId then
+			return
+		end
+		logo.Image = image
+		logo.ImageTransparency = 0
+		logoNext.ImageTransparency = 1
+	end)
+	out:Play()
+end
+
 local stage = 0
 local function setStage(n: number)
 	if n <= stage then
 		return
 	end
 	stage = n
-	logo.Image = CONFIG.stageImages[n + 1]
+	swapTo(CONFIG.stageImages[n + 1], if n < 3 then 0.08 else 0.22)
 	if n < 3 then
 		shake(4 + n * 3, 0.25)
 		popLogo(0.02)

@@ -13,7 +13,7 @@
 body{margin:0;background:var(--ink);color:var(--paper);font:16px/1.5 Fredoka,system-ui,sans-serif;overflow-x:clip}
 .screen{position:relative;height:min(72vh,640px);min-height:340px;background:linear-gradient(115deg,#0d2a66 0%,#221a3c 50%,#7a2e12 100%);overflow:hidden}
 .holder{position:absolute;left:50%;top:42%;width:min(86%,1100px);aspect-ratio:2112/461;transform:translate(-50%,-50%)}
-.holder img.logo{width:100%;height:100%;display:block;position:relative;z-index:2}
+.holder img.logo{width:100%;height:100%;display:block;position:absolute;inset:0;z-index:2}
 .shard,.flash{position:absolute;pointer-events:none}
 .shard{z-index:3;width:6%;aspect-ratio:1}
 .flash{z-index:4;border-radius:50%;background:#fff;aspect-ratio:1}
@@ -39,7 +39,7 @@ input[type=range]{flex:1;accent-color:#ffb52e;height:44px}
 </head>
 <body>
 <div class="screen" id="screen">
-  <div class="holder" id="holder"><img class="logo" id="logo" src="roblox/icebreak-loading-0.png" alt="Logo IceBreak"></div>
+  <div class="holder" id="holder"><img class="logo" id="logo" src="roblox/icebreak-loading-0.png" alt="Logo IceBreak"><img class="logo" id="next" src="roblox/icebreak-loading-0.png" alt="" style="opacity:0"></div>
   <div class="bar"><div class="fill" id="fill"></div><div class="pct" id="pct">Loading 0 %</div></div>
 </div>
 <div class="panel">
@@ -51,16 +51,16 @@ input[type=range]{flex:1;accent-color:#ffb52e;height:44px}
     <div class="step"><b>0 %</b>Logo jako na titulce: tři praskliny</div>
     <div class="step"><b>30 %</b>Další praskliny i přes vršek a bok kostky</div>
     <div class="step"><b>60 %</b>Kostka je rozpraskaná celá, praskliny se rozšíří</div>
-    <div class="step"><b>90 %</b>Kostka se roztříští, zůstane velké C</div>
+    <div class="step"><b>90 %</b>Kostka se roztříští, zůstane C a nápis se srovná</div>
   </div>
-  <p class="note">Náhled napodobuje skript LoadingScreen.client.luau. V Robloxu ukazatel postupuje podle skutečného načítání a trvá vždy aspoň 5 sekund.</p>
+  <p class="note">Náhled napodobuje skript LoadingScreen.client.luau. Při 90 % se obrázky krátce prolnou pod zábleskem, takže se písmena přisunou plynule. V Robloxu ukazatel postupuje podle skutečného načítání a trvá vždy aspoň 5 sekund.</p>
 </div>
 <script>
 {
 const T=[0.30,0.60,0.90],stages=[0,1,2,3].map(i=>`roblox/icebreak-loading-${i}.png`),
 shards=[1,2,3,4,5,6].map(i=>`roblox/icebreak-shard-${i}.png`),
 CUBE={x:0.2116,y:0.5276,w:0.166,h:0.7527},
-$=id=>document.getElementById(id),logo=$('logo'),holder=$('holder'),fill=$('fill'),pct=$('pct'),scrub=$('scrub'),
+$=id=>document.getElementById(id),logo=$('logo'),next=$('next'),holder=$('holder'),fill=$('fill'),pct=$('pct'),scrub=$('scrub'),
 calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
 // warm the cache so swaps never flicker
 [...stages,...shards].forEach(s=>{const i=new Image();i.src=s});
@@ -105,10 +105,20 @@ function burst(){
     ],{duration:1100,easing:'ease-out'}).onfinish=()=>s.remove();
   }
 }
+let swap=0;
+function swapTo(src,ms){
+  const id=++swap;next.src=src;
+  next.animate([{opacity:0},{opacity:1}],{duration:ms,easing:'ease-out',fill:'forwards'});
+  logo.animate([{opacity:1},{opacity:0}],{duration:ms,easing:'ease-out',fill:'forwards'}).onfinish=()=>{
+    if(id!==swap)return;
+    logo.src=src;logo.getAnimations().forEach(a=>a.cancel());next.getAnimations().forEach(a=>a.cancel());
+  };
+}
 function setStage(n,fx){
   if(n===stage)return;
-  const up=n>stage;stage=n;logo.src=stages[n];
-  if(!fx||!up)return;
+  const up=n>stage;stage=n;
+  if(!fx||!up){swap++;logo.src=stages[n];logo.getAnimations().forEach(a=>a.cancel());next.getAnimations().forEach(a=>a.cancel());return}
+  swapTo(stages[n],n<3?80:220);
   if(n<3){shake(4+n*3,250);pop(.02)}else{shake(14,400);flash();burst();pop(.07)}
   render();
 }
@@ -138,7 +148,7 @@ function loop(now){
 function play(){
   cancelAnimationFrame(raf);
   holder.querySelectorAll('.shard,.flash').forEach(e=>e.remove());
-  stage=0;logo.src=stages[0];shown=0;render();
+  swap++;stage=0;logo.src=stages[0];logo.getAnimations().forEach(a=>a.cancel());next.getAnimations().forEach(a=>a.cancel());shown=0;render();
   playing=true;t0=performance.now();raf=requestAnimationFrame(loop);
 }
 $('replay').addEventListener('click',play);

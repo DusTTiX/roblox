@@ -7,7 +7,8 @@ Writes into this folder:
   stage-0.svg  0 %   the logo as it is (three cracks)
   stage-1.svg  30 %  more cracks, also over the top and side of the cube
   stage-2.svg  60 %  the cube is cracked all over, cracks wider
-  stage-3.svg  90 %  the cube is gone, a big "C" in the ICE style is left
+  stage-3.svg  90 %  the cube is gone; a "C" like the other letters is left and
+                     the word closes up (centred, usual letter spacing)
   shard-1..6.svg     ice shards that fly off when the cube breaks
   layout.json        where the cube sits in the frame (0..1), for the Roblox script
   roblox/*.png       the images to upload to Roblox
@@ -97,46 +98,62 @@ def cracks_for(stage):
 
 
 # ------------------------------------------------------------------ stage 3: the free "C"
+# The C has the size of the other letters and the usual gap to its
+# neighbours, so the word gets narrower: I (with the crystals) moves right and
+# E..K (with the cactus) move left by the same amount, which keeps it centred.
+# Every letter keeps the exact shape and highlights it has in the logo.
 I_face, E_face = bl.faces["ice"]
-slot_l = I_face.bounds[2]
-slot_r = E_face.bounds[0]
-C_SCALE = 1.3
-c_raw = bl.glyph("C", 0, bl.BASE, bl.S * C_SCALE)
-cx0, _, cx1, _ = c_raw.bounds
-c_face = move(c_raw, (slot_l + slot_r) / 2 - (cx0 + cx1) / 2, 0)
-ccx, ccy = (c_face.bounds[0] + c_face.bounds[2]) / 2, (c_face.bounds[1] + c_face.bounds[3]) / 2
-c_face = rounded(c_face, ROUND)
+c_raw = rounded(bl.glyph("C", 0, bl.BASE), ROUND)
+c_w = c_raw.bounds[2] - c_raw.bounds[0]
+c_left = I_face.bounds[2] + bl.GAP
+DELTA = E_face.bounds[0] - (c_left + c_w + bl.GAP)   # how much narrower the word gets
+SL, SR = DELTA / 2, -DELTA / 2                          # shift of the left and right parts
+c_face = move(c_raw, c_left - c_raw.bounds[0] + SL, 0)
 
 
-def rotate_path(p, deg, cx, cy):
-    co, si = math.cos(math.radians(deg)), math.sin(math.radians(deg))
-    return p.transform(co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy)
+def split_by(layer, faces):
+    """Cut a gloss layer of several letters back into one piece per letter."""
+    return [inter(layer, grow(f, 30)) for f in faces]
 
 
-c_face = rotate_path(c_face, TILT, ccx, ccy)
+def letter_word_svg(face, side, layers, grad, side_col, shade_col, rim_col, bounce_col):
+    rim, shade, band, streaks, bounce = layers
+    return (path(side, side_col) + path(face, f"url(#{grad})")
+            + path(shade, shade_col, ' opacity="0.5"') + path(bounce, bounce_col, ' opacity="0.85"')
+            + path(rim, rim_col) + path(band, "url(#gGloss)") + path(streaks, "#ffffff"))
 
-ice_face = union(I_face, c_face, E_face)
+
+# ICE: I and E keep their logo highlights (computed in place, then moved), C gets its own
+ie_layers = bl.gloss_layers([I_face, E_face], bl.HORIZON, 3)
+i_layers = [move(split_by(l, [I_face, E_face])[0], SL, 0) for l in ie_layers]
+e_layers = [move(split_by(l, [I_face, E_face])[1], SR, 0) for l in ie_layers]
+c_layers = bl.gloss_layers([c_face], bl.HORIZON, 21)
+ice_layers = [union(a, b, c) for a, b, c in zip(i_layers, c_layers, e_layers)]
+ice_face = union(move(I_face, SL, 0), c_face, move(E_face, SR, 0))
 ice_ext = sweep(ice_face, EXTRUDE)
 ice_side = rounded(diff(ice_ext, grow(ice_face, SEP)), ROUND_SMALL / 2)
 
+# BREAK: the whole word just moves
+brk_face0, brk_side0, brk_ext0 = bl.words["break"]
+brk_face, brk_side, brk_ext = (move(p, SR, 0) for p in (brk_face0, brk_side0, brk_ext0))
+brk_layers = [move(l, SR, 0) for l in bl.gloss_layers(bl.faces["break"], bl.HORIZON, 11)]
+
 
 def ice_word_stage3():
-    # I and E keep exactly the highlights they have in the logo; the C gets its own
-    l_ie = bl.gloss_layers([I_face, E_face], bl.HORIZON, 3)
-    l_c = bl.gloss_layers([c_face], bl.HORIZON, 21)
-    rim, shade, band, streaks, bounce = [union(a, b) for a, b in zip(l_ie, l_c)]
-    return (path(ice_side, bl.ICE_SIDE) + path(ice_face, "url(#gIce)")
-            + path(shade, "#1b55c4", ' opacity="0.5"') + path(bounce, "#c4ecff", ' opacity="0.85"')
-            + path(rim, "#ffffff") + path(band, "url(#gGloss)") + path(streaks, "#ffffff"))
+    return letter_word_svg(ice_face, ice_side, ice_layers, "gIce", bl.ICE_SIDE, "#1b55c4", "#ffffff", "#c4ecff")
 
 
-brk_face, _, brk_ext = bl.words["break"]
+def break_word_stage3():
+    return letter_word_svg(brk_face, brk_side, brk_layers, "gSand", bl.SAND_SIDE, "#c2410c", "#fff6c8", "#ffe28a")
+
+
+crystals3 = [move(w, SL, 0) for w, _, _ in deco.crystals]
+cactus3 = [move(deco.cactus, SR, 0), move(deco.petals, SR, 0)]
 letters3 = union(ice_face, ice_ext, brk_face, brk_ext)
-sil3 = outer_only(union(letters3, *deco.deco_shapes))
-BRIDGE = 42      # the C is narrower than the cube was: bridge the wider gaps smoothly
-outline3 = outer_only(shrink(grow(grow(sil3, OUTLINE), BRIDGE), BRIDGE))
-behind3 = (f'<g id="ice-crystals">{deco.crystals_svg()}</g>'
-           f'<g id="cactus">{deco.cactus_svg()}</g>'
+sil3 = outer_only(union(letters3, *crystals3, *cactus3))
+outline3 = outer_only(shrink(grow(grow(sil3, OUTLINE), bl.ROUND_OUTLINE), bl.ROUND_OUTLINE))
+behind3 = (f'<g id="ice-crystals" transform="translate({SL:.2f} 0)">{deco.crystals_svg()}</g>'
+           f'<g id="cactus" transform="translate({SR:.2f} 0)">{deco.cactus_svg()}</g>'
            f'<g id="letter-border">{path(grow(outer_only(letters3), deco.LETTER_BORDER), INK)}</g>')
 
 
@@ -169,7 +186,8 @@ def main():
         svg = bl.render_svg(deco.outline, behind=deco.behind, front="", cube_top_svg=deco.cube_top_svg,
                             viewbox=FRAME, cube=bl.cube_svg(deco.cube_top_svg, cracks_for(stage)))
         (HERE / f"stage-{stage}.svg").write_text(svg)
-    svg = bl.render_svg(outline3, behind=behind3, front="", viewbox=FRAME, cube="", ice_word=ice_word_stage3())
+    svg = bl.render_svg(outline3, behind=behind3, front="", viewbox=FRAME, cube="",
+                        ice_word=ice_word_stage3(), break_word=break_word_stage3())
     (HERE / "stage-3.svg").write_text(svg)
     for i in range(6):
         (HERE / f"shard-{i + 1}.svg").write_text(shard_svg(40 + i * 7))

@@ -522,7 +522,8 @@ def cube_svg(cube_top_svg=None, crack_list=None):
 </g>"""
 
 
-def render_svg(outline_path, behind="", front="", cube_top_svg=None, viewbox=None, cube=None, ice_word=None):
+def render_svg(outline_path, behind="", front="", cube_top_svg=None, viewbox=None, cube=None, ice_word=None,
+               break_word=None):
     """Assemble the logo. `behind` sits between the outline and the letters,
     `front` on top of everything (used by the decorated variant). `viewbox`
     fixes the frame (loading-screen stages), `cube` replaces the ice cube
@@ -536,7 +537,7 @@ def render_svg(outline_path, behind="", front="", cube_top_svg=None, viewbox=Non
 <g id="outline">{path(outline_path, INK)}</g>
 {behind}
 <g id="word-ice">{ice_word if ice_word is not None else word_svg("ice", ICE_SIDE, "gIce", "#1b55c4", "#ffffff", "#c4ecff", seed=3)}</g>
-<g id="word-break">{word_svg("break", SAND_SIDE, "gSand", "#c2410c", "#fff6c8", "#ffe28a", seed=11)}</g>
+<g id="word-break">{break_word if break_word is not None else word_svg("break", SAND_SIDE, "gSand", "#c2410c", "#fff6c8", "#ffe28a", seed=11)}</g>
 {cube if cube is not None else cube_svg(cube_top_svg)}
 {front}
 </svg>
