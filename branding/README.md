@@ -1,7 +1,7 @@
 # IceBreak – branding
 
 - `logo/final/`: **finální verze loga** (v7) jako SVG a PNG. Tyhle soubory se už needitují.
-- `logo/icebreak-logo-deco.svg`: varianta s dekoracemi: ledové krystaly, malý sníh na I a E a kaktus s kytkou (`build_logo_deco.py`).
+- `logo/icebreak-logo-deco.svg`: varianta s dekoracemi: ledové krystaly, upravený vršek ledové kostky a kaktus s kytkou (`build_logo_deco.py`).
 - `logo/icebreak-logo.svg`: hlavní logo na jednom řádku. Je to vektor bez překryvů, takže se dá přetáhnout do Figmy jako čisté vrstvy.
 - `logo/export/`: PNG s průhledným pozadím (`icebreak-logo.png` ve 2×, `icebreak-logo-1x.png`).
 - Vrstvy v SVG: `outline`, `word-ice`, `word-break`, `ice-cube`, `cube-letter`, `crack-1` … `crack-3`. Praskliny jdou na loading screenu odkrývat postupně.

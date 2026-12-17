@@ -4,8 +4,8 @@ ice on the left and desert on the right, all inside one sticker outline.
 
     python3 build_logo_deco.py   -> icebreak-logo-deco.svg
 
-Elements: ice crystals behind the "I", small snow caps on I and E, and a
-cactus with a flower next to the K.
+Elements: ice crystals behind the "I", an icier glossy top on the ice cube,
+and a cactus with a flower next to the K.
 """
 import math
 
@@ -131,33 +131,6 @@ def cactus_svg():
             + path(grow(flower_mid, 3), INK) + path(flower_mid, "#ffd23f"))
 
 
-# ------------------------------------------------------------------ snow caps (on I and E)
-def snow_cap(face, drips):
-    """Small puffy cap sitting on the letter's top edge, with little drips.
-    `drips` are (x position 0..1, radius as a fraction of the letter height)."""
-    x0, y0, x1, y1 = face.bounds
-    w, h = x1 - x0, y1 - y0
-    strip = inter(face, rect(x0 - 30, y0 - 60, x1 + 30, y0 + h * 0.055))
-    puff = oval((x0 + x1) / 2, y0 + h * 0.01, w * 0.5, h * 0.05)
-    drops = [oval(x0 + w * fx, y0 + h * 0.055, h * r, h * r * 1.15) for fx, r in drips]
-    cap = union(strip, inter(puff, grow(face, 12)), *[inter(d, face) for d in drops])
-    return rounded(cap, 3)
-
-
-caps = [snow_cap(ice_faces[0], [(0.55, 0.035)]),
-        snow_cap(ice_faces[1], [(0.22, 0.03), (0.62, 0.04)])]
-g_cap = grad("gCap", ["#eef7ff", "#c6e3f8", "#9ccbee"], 0, TOP - CAP * 0.06, 0, TOP + CAP * 0.1)
-
-
-def caps_svg():
-    out = []
-    for c in caps:
-        shade = diff(c, move(c, -3, -4))            # same light as the letters: shade bottom-right
-        out.append(path(grow(c, LINE), INK) + path(c, g_cap)
-                   + path(shade, "#5f9fd8", ' opacity="0.8"') + path(rim(c, (2, 3)), "#ffffff"))
-    return "".join(out)
-
-
 # ------------------------------------------------------------------ ice cube top
 # icier tint, a gloss streak along the back edge, a soft shade on the right
 top_in = rounded(shrink(bl.cube_top, 3.5), bl.ROUND_CUBE)
@@ -186,14 +159,14 @@ cube_top_svg = (path(top_in, g_top) + path(top_shade, "#5aa7ea", ' opacity="0.45
 
 
 # ------------------------------------------------------------------ assemble
-deco_shapes = [w for w, _, _ in crystals] + [cactus, petals] + caps
+deco_shapes = [w for w, _, _ in crystals] + [cactus, petals]
 silhouette = outer_only(union(bl.sil_solid, *deco_shapes))
 outline = outer_only(shrink(grow(grow(silhouette, OUTLINE), ROUND_OUTLINE), ROUND_OUTLINE))
 
 behind = (f'<g id="ice-crystals">{crystals_svg()}</g>'
           f'<g id="cactus">{cactus_svg()}</g>'
           f'<g id="letter-border">{path(grow(bl.sil_solid, LETTER_BORDER), INK)}</g>')
-front = f'<g id="snow-caps">{caps_svg()}</g>'
+front = ""
 
 svg = bl.render_svg(outline, behind=behind, front=front, cube_top_svg=cube_top_svg)
 out = bl.HERE / "icebreak-logo-deco.svg"
