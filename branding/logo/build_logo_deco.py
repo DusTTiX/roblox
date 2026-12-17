@@ -146,7 +146,7 @@ def snow_cap(face, drips):
 
 caps = [snow_cap(ice_faces[0], [(0.55, 0.035)]),
         snow_cap(ice_faces[1], [(0.22, 0.03), (0.62, 0.04)])]
-g_cap = grad("gCap", ["#ffffff", "#e3f6ff", "#bfe6ff"], 0, TOP - CAP * 0.06, 0, TOP + CAP * 0.1)
+g_cap = grad("gCap", ["#eef7ff", "#c6e3f8", "#9ccbee"], 0, TOP - CAP * 0.06, 0, TOP + CAP * 0.1)
 
 
 def caps_svg():
@@ -154,8 +154,35 @@ def caps_svg():
     for c in caps:
         shade = diff(c, move(c, -3, -4))            # same light as the letters: shade bottom-right
         out.append(path(grow(c, LINE), INK) + path(c, g_cap)
-                   + path(shade, "#8fcdf5", ' opacity="0.8"') + path(rim(c, (2, 3)), "#ffffff"))
+                   + path(shade, "#5f9fd8", ' opacity="0.8"') + path(rim(c, (2, 3)), "#ffffff"))
     return "".join(out)
+
+
+# ------------------------------------------------------------------ ice cube top
+# icier tint, a gloss streak along the back edge, a soft shade on the right
+top_in = rounded(shrink(bl.cube_top, 3.5), bl.ROUND_CUBE)
+_t0 = bl.rot_pt(bl.TL, bl.center, bl.TILT)
+_t1 = bl.rot_pt(bl.bTR, bl.center, bl.TILT)
+g_top = grad("gCubeTopDeco", ["#ffffff", "#d4f2ff", "#9fdcff"], *_t0, *_t1)
+top_shade = diff(top_in, move(top_in, -6, 4))
+_bl = bl.rot_pt(bl.bTL, bl.center, bl.TILT)
+_br = bl.rot_pt(bl.bTR, bl.center, bl.TILT)
+_fl = bl.rot_pt(bl.TL, bl.center, bl.TILT)
+
+
+def _lerp(a, b, t):
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
+# streak parallel to the back edge, a third of the way towards the front
+_s0 = _lerp(_lerp(_bl, _fl, 0.36), _lerp(_br, bl.rot_pt(bl.TR, bl.center, bl.TILT), 0.36), 0.12)
+_s1 = _lerp(_lerp(_bl, _fl, 0.36), _lerp(_br, bl.rot_pt(bl.TR, bl.center, bl.TILT), 0.36), 0.52)
+_s2 = _lerp(_lerp(_bl, _fl, 0.36), _lerp(_br, bl.rot_pt(bl.TR, bl.center, bl.TILT), 0.36), 0.62)
+_s3 = _lerp(_lerp(_bl, _fl, 0.36), _lerp(_br, bl.rot_pt(bl.TR, bl.center, bl.TILT), 0.36), 0.66)
+top_streak = inter(union(stroked(polyline([_s0, _s1]), 10), stroked(polyline([_s2, _s3]), 10)),
+                   shrink(top_in, 6))
+cube_top_svg = (path(top_in, g_top) + path(top_shade, "#5aa7ea", ' opacity="0.45"')
+                + path(top_streak, "#ffffff"))
 
 
 # ------------------------------------------------------------------ assemble
@@ -168,7 +195,7 @@ behind = (f'<g id="ice-crystals">{crystals_svg()}</g>'
           f'<g id="letter-border">{path(grow(bl.sil_solid, LETTER_BORDER), INK)}</g>')
 front = f'<g id="snow-caps">{caps_svg()}</g>'
 
-svg = bl.render_svg(outline, behind=behind, front=front)
+svg = bl.render_svg(outline, behind=behind, front=front, cube_top_svg=cube_top_svg)
 out = bl.HERE / "icebreak-logo-deco.svg"
 out.write_text(svg)
 print("wrote", out)

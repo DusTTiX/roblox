@@ -504,7 +504,7 @@ defs.append(f'<linearGradient id="gCubeGloss" gradientUnits="userSpaceOnUse" x1=
             f'<stop offset="1" stop-color="#ffffff" stop-opacity="0.1"/></linearGradient>')
 
 
-def render_svg(outline_path, behind="", front=""):
+def render_svg(outline_path, behind="", front="", cube_top_svg=None):
     """Assemble the logo. `behind` sits between the outline and the letters,
     `front` on top of everything (used by the decorated variant)."""
     xmin, ymin, xmax, ymax = outline_path.bounds
@@ -520,7 +520,7 @@ def render_svg(outline_path, behind="", front=""):
 <g id="word-break">{word_svg("break", SAND_SIDE, "gSand", "#c2410c", "#fff6c8", "#ffe28a", seed=11)}</g>
 <g id="ice-cube">
 {path(rounded(shrink(cube_side, 3.5), ROUND_CUBE), "url(#gCubeSide)")}
-{path(rounded(shrink(cube_top, 3.5), ROUND_CUBE), "url(#gCubeTop)")}
+{cube_top_svg if cube_top_svg is not None else path(rounded(shrink(cube_top, 3.5), ROUND_CUBE), "url(#gCubeTop)")}
 {path(front_in, "url(#gCubeFront)")}
 <g id="cube-letter" opacity="0.85">{path(c_side, CUBE_LETTER_SIDE)}{path(c_face, CUBE_LETTER)}</g>
 {path(cube_gloss, "url(#gCubeGloss)")}
