@@ -346,19 +346,81 @@ def path(p, fill, extra=""):
     return f'<path d="{svg_d(p)}" fill="{fill}"{extra}/>'
 
 
+# ------------------------------------------------------------------ gloss
+RIM = (4, 6)             # px, light bevel along the top-left edges
+SHADE = (4, 6)           # px, dark bevel along the bottom-right edges
+GLOSS_INSET = 7          # px, gap between the gloss band and the letter edge
+SPEC_INSET = 11          # px, gap between the white highlights and the edge
+SPEC_W = 11              # px, width of the white highlights
+
+
+def rect(x0, y0, x1, y1):
+    return poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+
+def gloss_band(f, inset, cut=0.46):
+    """Upper part of f, inset from the edge, ending in a soft downward curve."""
+    x0, y0, x1, y1 = f.bounds
+    h = y1 - y0
+    c = y0 + h * cut
+    p = new(); pen = p.getPen()
+    pen.moveTo((x0 - 20, y0 - 20)); pen.lineTo((x1 + 20, y0 - 20)); pen.lineTo((x1 + 20, c - h * 0.05))
+    pen.qCurveTo(((x0 + x1) / 2, c + h * 0.07), (x0 - 20, c - h * 0.05)); pen.closePath()
+    return inter(shrink(f, inset), p)
+
+
+def gloss_layers(letter_faces):
+    rim, shade, band, spec = [], [], [], []
+    for f in letter_faces:
+        x0, y0, x1, y1 = f.bounds
+        h = y1 - y0
+        rim.append(diff(f, move(f, *RIM)))
+        shade.append(diff(f, move(f, -SHADE[0], -SHADE[1])))
+        band.append(gloss_band(f, GLOSS_INSET))
+        # short white streak + dot hugging the letter's left edge near the top
+        core = shrink(f, SPEC_INSET)
+        ys = y0 + h * 0.22
+        strip = inter(core, rect(x0, ys, x1, ys + 2))
+        if list(strip.contours):
+            sx = strip.bounds[0] + SPEC_W * 0.6
+            streak = stroked(polyline([(sx, y0 + h * 0.17), (sx, y0 + h * 0.31)]), SPEC_W)
+            dot = stroked(polyline([(sx, y0 + h * 0.40), (sx, y0 + h * 0.405)]), SPEC_W)
+            spec.append(inter(union(streak, dot), core))
+    return union(*rim), union(*shade), union(*band), union(*spec)
+
+
+def word_svg(key, side_col, grad, shade_col, rim_col):
+    face, side, _ = words[key]
+    rim, shade, band, spec = gloss_layers(faces[key])
+    return (path(side, side_col) + path(face, f"url(#{grad})")
+            + path(shade, shade_col, ' opacity="0.45"') + path(rim, rim_col, ' opacity="0.9"')
+            + path(band, "url(#gGloss)") + path(spec, "#ffffff"))
+
+
+defs.append(f'<linearGradient id="gGloss" gradientUnits="userSpaceOnUse" x1="0" y1="{top_y:.1f}" x2="0" '
+            f'y2="{top_y + CAP * 0.5:.1f}"><stop offset="0" stop-color="#ffffff" stop-opacity="0.6"/>'
+            f'<stop offset="1" stop-color="#ffffff" stop-opacity="0.12"/></linearGradient>')
+cube_gloss = gloss_band(front_in, 8, cut=0.5)
+fx_0, fy_0, fx_1, fy_1 = front_in.bounds
+defs.append(f'<linearGradient id="gCubeGloss" gradientUnits="userSpaceOnUse" x1="0" y1="{fy_0:.1f}" x2="0" '
+            f'y2="{fy_0 + (fy_1 - fy_0) * 0.55:.1f}"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>'
+            f'<stop offset="1" stop-color="#ffffff" stop-opacity="0.1"/></linearGradient>')
+
+
 svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{VX:.0f} {VY:.0f} {VW:.0f} {VH:.0f}" width="{VW:.0f}" height="{VH:.0f}">
 <title>IceBreak</title>
 <defs>
 {chr(10).join(defs)}
 </defs>
 <g id="outline">{path(outline, INK)}</g>
-<g id="word-ice">{path(words["ice"][1], ICE_SIDE)}{path(words["ice"][0], "url(#gIce)")}</g>
-<g id="word-break">{path(words["break"][1], SAND_SIDE)}{path(words["break"][0], "url(#gSand)")}</g>
+<g id="word-ice">{word_svg("ice", ICE_SIDE, "gIce", "#1b55c4", "#ffffff")}</g>
+<g id="word-break">{word_svg("break", SAND_SIDE, "gSand", "#c2410c", "#fff6c8")}</g>
 <g id="ice-cube">
 {path(rounded(shrink(cube_side, 3.5), ROUND_CUBE), "url(#gCubeSide)")}
 {path(rounded(shrink(cube_top, 3.5), ROUND_CUBE), "url(#gCubeTop)")}
 {path(front_in, "url(#gCubeFront)")}
 <g id="cube-letter" opacity="0.85">{path(c_side, CUBE_LETTER_SIDE)}{path(c_face, CUBE_LETTER)}</g>
+{path(cube_gloss, "url(#gCubeGloss)")}
 {path(inter(shine, front_in), "#ffffff")}
 {"".join(f'<g id="crack-{i+1}">{path(c, INK)}</g>' for i, c in enumerate(cracks))}
 </g>
