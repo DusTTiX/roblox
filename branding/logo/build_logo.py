@@ -504,11 +504,30 @@ defs.append(f'<linearGradient id="gCubeGloss" gradientUnits="userSpaceOnUse" x1=
             f'<stop offset="1" stop-color="#ffffff" stop-opacity="0.1"/></linearGradient>')
 
 
-def render_svg(outline_path, behind="", front="", cube_top_svg=None):
-    """Assemble the logo. `behind` sits between the outline and the letters,
-    `front` on top of everything (used by the decorated variant)."""
+def viewbox_of(outline_path):
     xmin, ymin, xmax, ymax = outline_path.bounds
-    vx, vy, vw, vh = xmin - PAD, ymin - PAD, xmax - xmin + 2 * PAD, ymax - ymin + 2 * PAD
+    return xmin - PAD, ymin - PAD, xmax - xmin + 2 * PAD, ymax - ymin + 2 * PAD
+
+
+def cube_svg(cube_top_svg=None, crack_list=None):
+    crack_list = cracks if crack_list is None else crack_list
+    return f"""<g id="ice-cube">
+{path(rounded(shrink(cube_side, 3.5), ROUND_CUBE), "url(#gCubeSide)")}
+{cube_top_svg if cube_top_svg is not None else path(rounded(shrink(cube_top, 3.5), ROUND_CUBE), "url(#gCubeTop)")}
+{path(front_in, "url(#gCubeFront)")}
+<g id="cube-letter" opacity="0.85">{path(c_side, CUBE_LETTER_SIDE)}{path(c_face, CUBE_LETTER)}</g>
+{path(cube_gloss, "url(#gCubeGloss)")}
+{path(inter(shine, front_in), "#ffffff")}
+{"".join(f'<g id="crack-{i+1}">{path(c, INK)}</g>' for i, c in enumerate(crack_list))}
+</g>"""
+
+
+def render_svg(outline_path, behind="", front="", cube_top_svg=None, viewbox=None, cube=None, ice_word=None):
+    """Assemble the logo. `behind` sits between the outline and the letters,
+    `front` on top of everything (used by the decorated variant). `viewbox`
+    fixes the frame (loading-screen stages), `cube` replaces the ice cube
+    markup and `ice_word` the ICE letters."""
+    vx, vy, vw, vh = viewbox or viewbox_of(outline_path)
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vx:.0f} {vy:.0f} {vw:.0f} {vh:.0f}" width="{vw:.0f}" height="{vh:.0f}">
 <title>IceBreak</title>
 <defs>
@@ -516,17 +535,9 @@ def render_svg(outline_path, behind="", front="", cube_top_svg=None):
 </defs>
 <g id="outline">{path(outline_path, INK)}</g>
 {behind}
-<g id="word-ice">{word_svg("ice", ICE_SIDE, "gIce", "#1b55c4", "#ffffff", "#c4ecff", seed=3)}</g>
+<g id="word-ice">{ice_word if ice_word is not None else word_svg("ice", ICE_SIDE, "gIce", "#1b55c4", "#ffffff", "#c4ecff", seed=3)}</g>
 <g id="word-break">{word_svg("break", SAND_SIDE, "gSand", "#c2410c", "#fff6c8", "#ffe28a", seed=11)}</g>
-<g id="ice-cube">
-{path(rounded(shrink(cube_side, 3.5), ROUND_CUBE), "url(#gCubeSide)")}
-{cube_top_svg if cube_top_svg is not None else path(rounded(shrink(cube_top, 3.5), ROUND_CUBE), "url(#gCubeTop)")}
-{path(front_in, "url(#gCubeFront)")}
-<g id="cube-letter" opacity="0.85">{path(c_side, CUBE_LETTER_SIDE)}{path(c_face, CUBE_LETTER)}</g>
-{path(cube_gloss, "url(#gCubeGloss)")}
-{path(inter(shine, front_in), "#ffffff")}
-{"".join(f'<g id="crack-{i+1}">{path(c, INK)}</g>' for i, c in enumerate(cracks))}
-</g>
+{cube if cube is not None else cube_svg(cube_top_svg)}
 {front}
 </svg>
 """

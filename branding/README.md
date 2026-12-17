@@ -8,7 +8,15 @@
 - `logo/export/`: PNG s průhledným pozadím (`icebreak-logo.png` ve 2×, `icebreak-logo-1x.png`).
 - Vrstvy v SVG: `outline`, `word-ice`, `word-break`, `ice-cube`, `cube-letter`, `crack-1` … `crack-3`. Praskliny jdou na loading screenu odkrývat postupně.
 
-Přegenerování:
+## Loading screen
+
+- `loading/roblox/`: obrázky k nahrání do Robloxu: `icebreak-loading-0..3.png` (stavy loga při 0 %, 30 %, 60 % a 90 %) a `icebreak-shard-1..6.png` (střepy).
+- `loading/stage-*.svg`, `loading/shard-*.svg`: vektorové zdroje, `loading/layout.json`: kde v obrázku leží kostka.
+- `loading/preview.html`: náhled animace v prohlížeči.
+- Skript: `src/ReplicatedFirst/LoadingScreen.client.luau` (LocalScript do ReplicatedFirst, do `CONFIG` doplň ID nahraných obrázků).
+- Přegenerování: `cd branding/loading && python3 build_loading.py`.
+
+Přegenerování loga:
 
 ```
 pip install fonttools brotli skia-pathops

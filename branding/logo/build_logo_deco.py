@@ -168,7 +168,8 @@ behind = (f'<g id="ice-crystals">{crystals_svg()}</g>'
           f'<g id="letter-border">{path(grow(bl.sil_solid, LETTER_BORDER), INK)}</g>')
 front = ""
 
-svg = bl.render_svg(outline, behind=behind, front=front, cube_top_svg=cube_top_svg)
-out = bl.HERE / "icebreak-logo-deco.svg"
-out.write_text(svg)
-print("wrote", out)
+if __name__ == "__main__":
+    svg = bl.render_svg(outline, behind=behind, front=front, cube_top_svg=cube_top_svg)
+    out = bl.HERE / "icebreak-logo-deco.svg"
+    out.write_text(svg)
+    print("wrote", out)
